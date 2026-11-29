@@ -48,9 +48,9 @@ class RestApiSet
                 );
             }
         }
-        App::logger('DSX')->warning('Executing write request for table: ' . $writeRequest->tableName);
+        App::logger('DSX')->debug('Executing write request for table: ' . $writeRequest->tableName);
         $definition = WriteDefinition::load($this->db, $writeRequest->tableName);
-        App::logger('DSX')->warning('Loaded write definition for table: ' . $writeRequest->tableName);
+        App::logger('DSX')->debug('Loaded write definition for table: ' . $writeRequest->tableName);
         return Transaction::run($this->db, fn() => $this->run($writeRequest, $definition));
     }
 
@@ -62,17 +62,17 @@ class RestApiSet
         if ($request->type == 'delete') {
             $rows = $this->delete($request, $definition, $preparer, $writer);
         } else {
-            App::logger('DSX')->warning('Preparing to handle write request of type: ' . $request->type);
+            App::logger('DSX')->debug('Preparing to handle write request of type: ' . $request->type);
             $columns = $definition->templateColumns($request);
-            App::logger('DSX')->warning('Template columns for request: ' . implode(', ', $columns));
+            App::logger('DSX')->debug('Template columns for request: ' . implode(', ', $columns));
             if ($request->type == 'update') {
                 // only sent columns: defaults must not invent values for missing (key) columns
                 $columns = array_values(array_filter($columns, fn($c) => $request->hasKey($c)));
             }
             $withFiles = $request->hasKey('__file_data') && $request->hasKey('__file_name');
-            App::logger('DSX')->warning('With files: ' . ($withFiles ? 'true' : 'false'));
+            App::logger('DSX')->debug('With files: ' . ($withFiles ? 'true' : 'false'));
             $rows = $preparer->prepare($request, $columns, true, $withFiles);
-            App::logger('DSX')->warning('Prepared rows: ' . json_encode($rows));
+            App::logger('DSX')->debug('Prepared rows: ' . json_encode($rows));
 
             if ($request->type == 'insert') {
                 $writer->insert($request->subtype, $columns, $rows);
@@ -89,7 +89,7 @@ class RestApiSet
                 }
                 unset($row);
             }
-            App::logger('DSX')->warning('Rows after write operation: ' . json_encode($rows));
+            App::logger('DSX')->debug('Rows after write operation: ' . json_encode($rows));
 
             if ($withFiles) {
                 (new FileDataHandler($this->db, $this->quoter, $definition))->handle($rows);
@@ -100,7 +100,7 @@ class RestApiSet
         foreach ($rows as $row) {
             $data[] = array_merge(['__clientid' => $row['clientid'], '__id' => $row['id']], array_change_key_case($row['values'], CASE_LOWER));
         }
-        App::logger('DSX')->warning('Final data to be returned: ' . json_encode($data));
+        App::logger('DSX')->debug('Final data to be returned: ' . json_encode($data));
         return [
             'success' => true,
             'message' => 'OK',

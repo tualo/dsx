@@ -94,6 +94,11 @@ Die Fehlerprotokollierung kann ohne Datenbank mit
 `php tests/Read/ReadErrorLoggingTest.php` getestet werden. Die Behandlung von
 Aggregatwarnungen prüft `php tests/Read/AggregateWarningTest.php`.
 
+Mit `[galera] extended_error_info=1` ergänzt die Fehlerprotokollierung
+lesende Diagnosen für `ds` und `ds_access` auf der betroffenen Verbindung.
+Die Diagnose führt weder einen Rollback noch ein Löschen temporärer Tabellen
+aus und öffnet keine Vergleichsverbindung zu einem anderen Galera-Knoten.
+
 ## Schreiben (`Tualo\Office\DSX\Write\RestApiSet`)
 
 PHP-Nachbau der Procedure `dsx_rest_api_set`. `DSTable` sowie die `/ds/{tablename}/create`, `/update` und `/delete`-Wege verwenden die PHP-Klasse; die Procedure bleibt für direkte SQL-Aufrufer bestehen.

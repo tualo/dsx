@@ -28,6 +28,7 @@ namespace Tualo\Office\Basic {
         public static ?TestLogger $testLogger = null;
         public static ?TestSession $session = null;
         public static array $testResult = [];
+        public static bool $extendedErrorInfo = true;
 
         public static function logger(string $channel): TestLogger
         {
@@ -37,6 +38,7 @@ namespace Tualo\Office\Basic {
 
         public static function configuration(string $section, string $key, mixed $defaultReturn = false): mixed
         {
+            if ($section === 'galera' && $key === 'extended_error_info') return self::$extendedErrorInfo ? 1 : 0;
             return $defaultReturn;
         }
 
@@ -84,10 +86,28 @@ namespace Tualo\Office\Basic\MYSQL {
         public bool $invalidFirstRow = false;
         public bool $active = false;
         public int $hostnameQueries = 0;
+        public array $diagnosticQueries = [];
+        public bool $dsReadFails = false;
 
         public function direct(string $sql, array $parameters = []): array
         {
             $this->last_sql = $this->lastSQL = trim($sql);
+            if (
+                str_contains($sql, '@@hostname AS server') ||
+                str_contains($sql, 'SHOW GLOBAL STATUS') ||
+                str_contains($sql, 'information_schema.TABLES') ||
+                str_contains($sql, 'CONNECTION_ID()') ||
+                str_starts_with($sql, 'SHOW CREATE TABLE') ||
+                str_starts_with($sql, 'SHOW OPEN TABLES') ||
+                str_starts_with($sql, 'SELECT 1 FROM `')
+            ) {
+                $this->diagnosticQueries[] = [$sql, $parameters];
+                if ($this->dsReadFails && $sql === 'SELECT 1 FROM `ds` LIMIT 1') {
+                    throw new \RuntimeException("Table 'test_schema.ds' doesn't exist");
+                }
+                if (str_contains($sql, 'information_schema.TABLES')) return [['table_name' => $parameters['table']]];
+                return [];
+            }
             if (str_contains($sql, 'from ds_access')) {
                 if ($this->metadataFailure !== null) throw $this->metadataFailure;
                 return [['table_name' => 'example']];
@@ -222,6 +242,27 @@ namespace {
     check($context['exceptions'][0]['code'] === 42 && $context['exceptions'][1]['message'] === 'inner error', 'Exception chain is incomplete');
     check(!str_contains(json_encode($context, JSON_THROW_ON_ERROR), 'private'), 'Full SQL leaked into the log context');
     check($db->last_sql === "DELETE FROM example WHERE name = 'private'" && $db->lastSQL === $db->last_sql, 'Hostname lookup changed the last SQL');
+
+    resetLogger();
+    $db = new Database();
+    $db->dsReadFails = true;
+    ErrorLogger::log($db, 'read', 'example', new \RuntimeException('original'));
+    $info = onlyRecord()['context']['extended_info'];
+    check($info['ds_readable_immediately_after'] === false && str_contains($info['ds_read_error'], 'test_schema.ds'), 'Missing ds read error');
+    check($info['ds_access_readable_immediately_after'] === true, 'ds_access read was not checked');
+    check($info['ds_table_info'][0]['table_name'] === 'ds' && $info['ds_access_table_info'][0]['table_name'] === 'ds_access', 'Both tables must be checked in information_schema');
+    check(isset($info['fresh_connection_skipped']), 'Unsafe shared-connection probe was not skipped');
+    foreach ($db->diagnosticQueries as [$sql]) {
+        check(preg_match('/^\s*(SELECT|SHOW)\b/i', $sql) === 1, 'Diagnostics changed the database state');
+    }
+    check(in_array(["SHOW OPEN TABLES LIKE 'ds_access'", []], $db->diagnosticQueries, true), 'Open table check did not use the active schema');
+
+    resetLogger();
+    App::$extendedErrorInfo = false;
+    $db = new Database();
+    ErrorLogger::log($db, 'read', 'example', new \RuntimeException('original'));
+    check($db->hostnameQueries === 0 && !isset(onlyRecord()['context']['extended_info']), 'Disabled extended diagnostics ran queries');
+    App::$extendedErrorInfo = true;
 
     resetLogger();
     $db = new Database();

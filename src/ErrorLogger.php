@@ -105,28 +105,28 @@ class ErrorLogger
         $info = array_merge($info,  $db->direct($statusSQL, []));
 
         $details = [];
-        try {
-            $resultCheck = $db->mysqli->query(
-                'SELECT 1 FROM `ds_access` LIMIT 1'
-            );
-            $details['ds_access_readable_immediately_after'] = true;
-            $resultCheck->free();
-        } catch (\mysqli_sql_exception $checkError) {
-            $details['ds_access_readable_immediately_after'] = false;
-            $details['check_error'] = $checkError->getMessage();
-        }
+        foreach (['ds', 'ds_access'] as $table) {
+            try {
+                $result = $db->direct('SELECT 1 FROM `' . $table . '` LIMIT 1', []);
+                if ($result === false) {
+                    throw new \RuntimeException('Table read returned no result');
+                }
+                $details[$table . '_readable_immediately_after'] = true;
+            } catch (\Throwable $checkError) {
+                $details[$table . '_readable_immediately_after'] = false;
+                $details[$table . '_read_error'] = $checkError->getMessage();
+            }
 
-        try {
-            $tableCheckSQL = '
-            SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE
-            FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA = DATABASE()
-              AND TABLE_NAME = "ds_access"
-            ';
-            $tableCheckResult = $db->direct($tableCheckSQL, []);
-            $details['ds_access_table_info'] = $tableCheckResult;
-        } catch (\Throwable $tableCheckError) {
-            $details['ds_access_table_info_error'] = $tableCheckError->getMessage();
+            try {
+                $details[$table . '_table_info'] = $db->direct(
+                    'SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, ENGINE
+                     FROM information_schema.TABLES
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = {table}',
+                    ['table' => $table]
+                );
+            } catch (\Throwable $tableCheckError) {
+                $details[$table . '_table_info_error'] = $tableCheckError->getMessage();
+            }
         }
 
         try {
@@ -150,56 +150,19 @@ class ErrorLogger
         }
 
         try {
-            $showOpenTablesSQL = 'SHOW OPEN TABLES FROM ' . $db->db_name . ' LIKE "ds_access"';
+            $info['ds_show_create_table'] = $db->direct('SHOW CREATE TABLE ds', []);
+        } catch (\Throwable $showCreateTableError) {
+            $info['ds_show_create_table_error'] = $showCreateTableError->getMessage();
+        }
+
+        try {
+            $showOpenTablesSQL = "SHOW OPEN TABLES LIKE 'ds_access'";
             $info = array_merge($info, ['show_open_tables' => $db->direct($showOpenTablesSQL, [])]);
         } catch (\Throwable $showOpenTablesError) {
             $info['show_open_tables_error'] = $showOpenTablesError->getMessage();
         }
 
-
-        try {
-
-            $db->direct('ROLLBACK', []);
-            $rollbackTestSQL = '
-            SELECT 1 FROM ' . $db->db_name . '.ds_access LIMIT 1;
-            ';
-
-            $info = array_merge($info,  ['rollback_test' => $db->direct($rollbackTestSQL, [])]);
-        } catch (\Throwable $rollbackTestError) {
-            $info['rollback_test_error'] = $rollbackTestError->getMessage();
-        }
-
-
-        // temptest: Drop temporary table if exists and check for warnings and select test
-        try {
-            $info = array_merge($info, ['temp_test_drop' => $db->direct('DROP TEMPORARY TABLE IF EXISTS ' . $db->db_name . '.ds_access', [])]);
-            $info = array_merge($info, ['temp_test_warnings' => $db->direct('SHOW WARNINGS', [])]);
-            $info = array_merge($info, ['temp_test_select' => $db->direct('SELECT 1 FROM ' . $db->db_name . '.ds_access LIMIT 1', [])]);
-        } catch (\Throwable $tempTestError) {
-            $info['temp_test_error'] = $tempTestError->getMessage();
-        }
-
-
-
-        try {
-            // Direkt zum betroffenen Knoten, ohne ERP-Initialisierung.
-            // Kein "p:" vor dem Hostnamen verwenden.
-            $probe = App::get('session')->getDB(true)->mysqli;
-
-            $details['fresh_connection'] = $probe->query(
-                'SELECT @@hostname AS server, CONNECTION_ID() AS connection_id'
-            )->fetch_assoc();
-
-            $probe->query(
-                'SELECT 1 FROM `' . $db->db_name . '`.`ds_access` LIMIT 1'
-            )->free();
-
-            $details['fresh_connection_readable'] = true;
-            $probe->close();
-        } catch (\mysqli_sql_exception $probeError) {
-            $details['fresh_connection_readable'] = false;
-            $details['fresh_connection_error'] = $probeError->getMessage();
-        }
+        $details['fresh_connection_skipped'] = 'Session::getDB(true) replaces the shared connection and may select another backend';
 
         $info = array_merge($info,  $details);
 
