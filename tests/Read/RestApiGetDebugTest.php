@@ -253,6 +253,14 @@ namespace {
     check($configured['debug_sql'] === $db->dataStatements[0], 'A request parameter disabled configured SQL output');
 
     $db = new Database();
+    $grouped = RestApiGet::read($db, [
+        'tablename' => 'example',
+        'group' => '{"property":"name","direction":"ASC"}',
+        'sort' => '[{"property":"id","direction":"DESC"}]',
+    ]);
+    check(str_contains($grouped['debug_sql'], '`name` asc,`id` desc'), 'Grouped sorting did not precede the column sort');
+
+    $db = new Database();
     $noData = RestApiGet::read($db, ['tablename' => 'example', 'nodata' => 1, 'count' => 1, 'limit' => 5]);
     check(array_key_exists('debug_sql', $noData) && $noData['debug_sql'] === null, 'nodata must not report an executed data query');
     check(isset($noData['query'], $noData['limitterm']), 'nodata query information changed');

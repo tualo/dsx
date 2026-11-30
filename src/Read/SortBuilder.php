@@ -26,6 +26,9 @@ class SortBuilder
     {
         if (is_string($sorters)) $sorters = json_decode($sorters, true);
         if (!is_array($sorters)) return null;
+        if (isset($sorters['property']) && isset($sorters['direction'])) {
+            $sorters = [$sorters];
+        }
 
         $terms = [];
         foreach ($sorters as $sorter) {

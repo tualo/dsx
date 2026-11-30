@@ -333,7 +333,12 @@ class RestApiGet
         $definition = TableDefinition::load($this->db, $tableName);
         $filterBuilder = new FilterBuilder($definition, $q);
 
-        $sorts = (new SortBuilder($definition, $q))->build($request['sort'] ?? null);
+        $sortBuilder = new SortBuilder($definition, $q);
+        $groupSort = $sortBuilder->build($request['group'] ?? null);
+        $sorts = $sortBuilder->build($request['sort'] ?? null);
+        if (!is_null($groupSort)) {
+            $sorts = is_null($sorts) ? $groupSort : $groupSort . ',' . $sorts;
+        }
         $orderBy = is_null($sorts) ? '' : ' ORDER  BY ' . $sorts;
 
         $filter = self::decodeList($request['filter'] ?? null);
@@ -425,9 +430,11 @@ class RestApiGet
             . 'WHERE ' . $where . ' '
             . $orderBy;
 
+        /*
         if (self::is($request, 'debug_query', 1)) {
             $result['debug_query'] = $baseQuery;
         }
+            */
 
         $limit = self::int($request, 'limit');
         $start = self::int($request, 'start');
