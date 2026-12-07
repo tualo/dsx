@@ -2,11 +2,12 @@
 
 use Tualo\Office\DSX\Read\SqlQuoter;
 use Tualo\Office\DSX\Write\DataPreparer;
+use Tualo\Office\DSX\Write\RestApiSet;
 use Tualo\Office\DSX\Write\WriteDefinition;
 use Tualo\Office\DSX\Write\WriteRequest;
 
 $src = dirname(__DIR__) . '/src/';
-foreach (['Read/SqlQuoter', 'Write/WriteRequest', 'Write/WriteDefinition', 'Write/DataPreparer'] as $file) {
+foreach (['Read/SqlQuoter', 'Read/AccessControl', 'Write/WriteRequest', 'Write/WriteDefinition', 'Write/DataPreparer', 'Write/RestApiSet'] as $file) {
     require_once $src . $file . '.php';
 }
 
@@ -53,6 +54,19 @@ try {
     throw new RuntimeException('Ambiguous input was accepted');
 } catch (Exception $error) {
     check(str_contains($error->getMessage(), 'Mehrdeutiger Feldname'), 'Unexpected ambiguous-input error');
+}
+
+$deniedDb = new class {
+    public function direct(string $sql, array $params = []): array { return []; }
+};
+foreach (['insert', 'update', 'delete', 'replace'] as $type) {
+    try {
+        RestApiSet::write($deniedDb, ['tablename' => 'example', 'type' => $type, 'data' => [['id' => 1]]]);
+        throw new RuntimeException('Denied write was accepted');
+    } catch (Exception $error) {
+        check($error->getCode() === 15403, 'Denied ' . $type . ' did not retain the permission error code');
+        check(str_contains($error->getMessage(), 'Sie haben kein Recht'), 'Denied write message changed');
+    }
 }
 
 echo "Lowercase write tests passed\n";

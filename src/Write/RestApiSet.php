@@ -16,7 +16,8 @@ use Tualo\Office\Basic\TualoApplication as App;
  *
  * No temporary table: the rows are converted and completed with defaults in one SELECT over
  * json_table, then written with literal values. Everything runs in a transaction (savepoint
- * if a transaction is already open). Errors are thrown as exceptions (code 1001 like the procedure).
+ * if a transaction is already open). Permission errors use code 15403; other request
+ * errors use code 1001 like the procedure.
  */
 class RestApiSet
 {
@@ -44,7 +45,7 @@ class RestApiSet
             if (!$access->can($writeRequest->tableName, $right)) {
                 throw new \Exception(
                     'Sie haben kein Recht zum ' . $wording . ' für `' . $writeRequest->tableName . '`.',
-                    WriteRequest::ERROR_CODE
+                    15403
                 );
             }
         }
