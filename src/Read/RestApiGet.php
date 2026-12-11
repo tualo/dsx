@@ -399,8 +399,10 @@ class RestApiGet
         $from = ' ' . $q->identifier($definition->getReadTable()) . ' ' . $t . ' ';
         $fulltextCondition = null;
         if (!is_null($search) && self::is($request, 'fulltext', 1)) {
+            App::result('search_mode', 1);
             $fulltextCondition = 'match(searchvalue) against(' . $q->string($search) . ' in boolean mode)';
         } else if (!is_null($search) && self::is($request, 'fulltext', 2)) {
+            App::result('search_mode', 2);
             $fulltextCondition = $this->fulltextLike($search, 'searchvalue');
         }
         if (!is_null($fulltextCondition)) {
