@@ -14,7 +14,9 @@ use Tualo\Office\DSX\ErrorLogger;
  *   query, search, searchfield, filter_by_search, fulltext,
  *   start, limit, page, count, nodata, rownumber, returnfields (alias: fields),
  *   comibedfieldname, debug_query, concat_set_table, temporary_table_name,
- *   labels (1 = return ds_column_list_label / ds_column_form_label), language
+ *   labels (1 = return ds_column_list_label / ds_column_form_label), language,
+ *   syntheticid (1 = generate read-only row IDs if no DS primary key exists),
+ *   strictreference (1 = require a valid reference and AND it with all other filters)
  *
  * Returns the same structure as the procedure:
  *   [data, success, msg, total, order_by, (debug_query), (query, limitterm if nodata=1)]
@@ -343,8 +345,10 @@ class RestApiGet
 
         $filter = self::decodeList($request['filter'] ?? null);
         $lateFilter = self::decodeList($request['latefilter'] ?? null);
-        foreach (self::referenceFilters($request['reference'] ?? null) as $referenceFilter) {
-            $filter[] = $referenceFilter;
+        $referenceFilters = self::referenceFilters($request['reference'] ?? null);
+        $strictReference = self::is($request, 'strictreference', 1);
+        if (!$strictReference) {
+            $filter = array_merge($filter, $referenceFilters);
         }
 
         $search = (isset($request['search']) && is_scalar($request['search'])) ? (string)$request['search'] : null;
@@ -388,6 +392,22 @@ class RestApiGet
                 ? $request['extendedwhere']
                 : 'true';
         }
+        if ($strictReference) {
+            if (!$referenceFilters) {
+                throw new \Exception('Für diese Abfrage fehlt die Datenstamm-Referenz.', 15400);
+            }
+            $readColumns = array_map('strtolower', $definition->getReadColumnNames());
+            foreach ($referenceFilters as $item) {
+                $property = $definition->stripPrefix((string)$item['property']);
+                $validColumn = $property === '__id'
+                    ? $definition->keySql($q) !== 'null'
+                    : $definition->hasColumn($property) && in_array(strtolower($property), $readColumns, true);
+                if (!is_string($item['property']) || !$validColumn || !is_scalar($item['value'])) {
+                    throw new \Exception('Die Datenstamm-Referenz enthält eine ungültige Spalte oder einen ungültigen Wert.', 15400);
+                }
+            }
+            $where = '(' . $where . ') AND (' . $filterBuilder->build($referenceFilters) . ')';
+        }
         $having = $filterBuilder->build($lateFilter, $concatBy) ?? 'true';
 
         $t = $q->identifier($tableName);
@@ -420,14 +440,29 @@ class RestApiGet
                 . ' as `temp_alias` on ' . $definition->keySql($q, 'temp_alias') . '=' . $idSql;
         }
 
+        $syntheticId = $idSql === 'null' && self::is($request, 'syntheticid', 1);
+        if ($syntheticId) {
+            if ($concatSetTable || !is_null($fulltextCondition)) {
+                throw new \Exception('Synthetische Zeilen-IDs sind nicht für schlüsselbasierte Joins verfügbar.', 15400);
+            }
+            $columns = $definition->getReadColumnNames();
+            if (!$columns) {
+                throw new \Exception('Für synthetische Zeilen-IDs fehlen lesbare Datenstammspalten.', 15400);
+            }
+            // Break collation ties; byte-identical rows are interchangeable but still get distinct IDs.
+            $keys = array_map(fn(string $column) => 'cast(' . $t . '.' . $q->identifier($column) . ' as binary)', $columns);
+            $idSql = 'ROW_NUMBER() OVER (ORDER BY ' . implode(', ', $keys) . ')';
+            $orderBy = ' ORDER  BY ' . (is_null($sorts) ? '' : $sorts . ',') . '`__id` asc';
+        }
+
+        $readFrom = 'FROM ' . $from . $join . 'WHERE ' . $where . ' ';
         $baseQuery = 'SELECT '
             . $q->string($tableName) . ' __table_name,'
             . $idSql . ' __id,'
             . $displaySql . ' __displayfield,'
             . ($concatSetTable ? '__clientid, ' : '')
             . $t . '.* '
-            . 'FROM ' . $from . $join
-            . 'WHERE ' . $where . ' '
+            . $readFrom
             . $orderBy;
 
         if (self::is($request, 'debug_query', 1)) {
@@ -459,7 +494,13 @@ class RestApiGet
             $result['data'] = [];
 
             if (self::is($request, 'count', 1)) {
-                $countSql = 'select count(0) c from (' . $baseQuery . ') x';
+                if ($syntheticId) {
+                    $countSql = $having === 'true'
+                        ? 'select count(0) c ' . $readFrom
+                        : 'select count(0) c from (select * from (' . $baseQuery . ') y HAVING ' . $having . ') x';
+                } else {
+                    $countSql = 'select count(0) c from (' . $baseQuery . ') x';
+                }
             }
         }
 

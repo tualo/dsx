@@ -26,6 +26,7 @@ namespace Tualo\Office\Basic\MYSQL {
         public bool $readAllowed = true;
         public ?string $searchField = 'name';
         public bool $mixedColumn = false;
+        public bool $hasPrimaryKey = true;
         public int $searchAny = 0;
         public array $dataStatements = [];
         public array $countStatements = [];
@@ -45,7 +46,7 @@ namespace Tualo\Office\Basic\MYSQL {
             }
             if (str_contains($sql, 'from ds_column')) {
                 $columns = [
-                    ['column_name' => 'id', 'data_type' => 'int', 'existsreal' => 1, 'is_primary' => 1, 'is_generated' => 'NEVER'],
+                    ['column_name' => 'id', 'data_type' => 'int', 'existsreal' => 1, 'is_primary' => (int)$this->hasPrimaryKey, 'is_generated' => 'NEVER'],
                     ['column_name' => 'name', 'data_type' => 'varchar', 'existsreal' => 1, 'is_primary' => 0, 'is_generated' => 'NEVER'],
                 ];
                 if ($this->mixedColumn) $columns[] = ['column_name' => 'allowForm', 'data_type' => 'tinyint', 'existsreal' => 1, 'is_primary' => 0, 'is_generated' => 'NEVER'];
@@ -157,6 +158,50 @@ namespace {
     check(!array_key_exists('debug_count_sql', $legacy), 'Legacy debug_query enabled count SQL output');
 
     App::$settings = parse_ini_string("[ds]\nreturn_sql=1\n", true, INI_SCANNER_RAW);
+
+    $syntheticRequest = ['tablename' => 'example', 'syntheticid' => 1, 'count' => 1, 'start' => 2, 'limit' => 5];
+    $db = new Database();
+    $keyed = RestApiGet::read($db, $syntheticRequest);
+    check(str_contains($keyed['debug_sql'], "concat(`example`.`id`) __id"), 'Synthetic IDs replaced the real DS key');
+
+    $db = new Database();
+    $db->hasPrimaryKey = false;
+    $legacyKeyless = RestApiGet::read($db, ['tablename' => 'example']);
+    check(str_contains($legacyKeyless['debug_sql'], 'null __id'), 'Synthetic IDs were not opt-in');
+    $keyless = streamed($db, $syntheticRequest);
+    check(str_contains($keyless['debug_sql'],
+        'ROW_NUMBER() OVER (ORDER BY cast(`example`.`id` as binary), cast(`example`.`name` as binary)) __id'),
+        'Missing binary ordering for synthetic IDs');
+    check(preg_match('/ORDER\s+BY `__id` asc\s+LIMIT 2, 5$/', $keyless['debug_sql']) === 1, 'Synthetic paging lacks a stable sort');
+    check(!str_contains($keyless['debug_count_sql'], 'ROW_NUMBER()'), 'Counting unnecessarily generates IDs');
+
+    $referenced = streamed(new Database(), [
+        'tablename' => 'example',
+        'strictreference' => 1,
+        'reference' => '{"id":0}',
+        'concat_by' => 'or',
+        'filter' => [
+            ['property' => 'name', 'value' => 'Alpha'],
+            ['property' => 'name', 'value' => 'Beta'],
+        ],
+        'count' => 1,
+    ]);
+    foreach (['debug_sql', 'debug_count_sql'] as $key) {
+        check(preg_match('/\\(`name`\\s*=.*or `name`\\s*=.*\\) AND \\(`id`\\s*=\\s*0\\)/i', $referenced[$key]) === 1,
+            'The mandatory reference is not applied independently of the OR filters');
+    }
+    foreach (['{}', '{"id":null}', '{"id":1,"unknown":2}'] as $invalidReference) {
+        $db = new Database();
+        try {
+            RestApiGet::read($db, [
+                'tablename' => 'example', 'strictreference' => 1, 'reference' => $invalidReference, 'count' => 1,
+            ]);
+            throw new \RuntimeException('Expected strict reference validation to reject the request');
+        } catch (\Exception $error) {
+            check($error->getCode() === 15400 && $db->dataStatements === [],
+                'An incomplete reference reached the data query');
+        }
+    }
 
     $db = new Database();
     $db->mixedColumn = true;

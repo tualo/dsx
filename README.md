@@ -90,6 +90,28 @@ werden.
 
 Mit `labels=1` (optional `language`, z.B. `DE`) liefert das Ergebnis zusätzlich `labels.list` und `labels.form`: die aktiven Einträge aus `ds_column_list_label` bzw. `ds_column_form_label`, sortiert nach `position`. `dataIndex` entspricht dem Schlüssel der Spalte in `data` (abhängig von `comibedfieldname`).
 
+### Synthetische Zeilen-IDs
+
+Mit `syntheticid=1` ermittelt DSX für einen DS ohne Primärschlüssel
+`__id` per `ROW_NUMBER()` über die lesbaren Spalten. Identische Zeilen
+bleiben erhalten und erhalten unterschiedliche IDs. Die Nummerierung wird
+für jede Abfrage neu berechnet. Für mehrere Seiten dieselben Filter und
+Sortierungen verwenden; auch dann gibt es bei Datenänderungen keinen
+gemeinsamen Snapshot. Vorhandene Primärschlüssel und Anfragen ohne Opt-in
+bleiben unverändert.
+
+Die IDs dienen ausschließlich der Verarbeitung gelesener Zeilen. Sie sind
+keine persistenten Schlüssel und nicht für ID-Filter, Einzelabrufe oder
+Schreiboperationen gedacht. Schlüsselbasierte Volltext- und temporäre Joins
+werden für einen schlüssellosen DS in diesem Modus nicht unterstützt.
+
+Mit `strictreference=1` ist eine nicht leere `reference` mit lesbaren
+Spalten und skalaren Werten erforderlich. Die Referenzbedingungen werden
+in Daten- und Count-Abfragen immer per `AND` mit den übrigen Filtern
+verknüpft, auch bei `concat_by=or`. Fehlt die Referenz oder ist sie
+ungültig, bricht die Abfrage ab. Ohne Opt-in bleibt das bestehende
+Verhalten unverändert.
+
 Die Fehlerprotokollierung kann ohne Datenbank mit
 `php tests/Read/ReadErrorLoggingTest.php` getestet werden. Die Behandlung von
 Aggregatwarnungen prüft `php tests/Read/AggregateWarningTest.php`.
